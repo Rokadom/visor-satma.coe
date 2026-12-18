@@ -733,6 +733,12 @@ footer{font:11px/1.3 Arial;padding:6px 10px calc(6px + env(safe-area-inset-botto
 }
 @media(max-width:350px){.brand-mobile{font-size:14px}#panel-toggle{font-size:14px;padding:8px}header{gap:4px;padding:6px}}
 @media(max-height:520px) and (orientation:landscape){header{padding:3px 10px}#product-caption{padding:3px}#product-name{font-size:16px}#product-credit{display:none}#product-updated{margin:0;font-size:11px}footer{padding:3px}}
+.gps-box{max-width:145px;clear:both}
+.gps-box .gps-button{display:flex;align-items:center;gap:6px;border-radius:10px;background:#fff;color:#103c5a;border:1px solid #adc6d8;box-shadow:0 2px 7px #00152945;min-height:44px;font:700 13px Arial;padding:7px 10px}
+.gps-button[aria-pressed=true]{background:#0757bd;color:white;border-color:#fff}
+.gps-note{margin-top:4px;padding:5px 7px;border-radius:6px;background:#092f48eb;color:white;font:600 12px/1.3 Arial}
+.gps-note:empty{display:none}
+@media(max-height:520px){.gps-box.leaflet-control{position:absolute;left:78px;top:0;margin-left:0;width:135px}}
 </style></head><body><main><header><div><small>SATMA · AMBIENT WEATHER + TEMPEST + APRS + WU + INDOMET</small><h1>Estaciones meteorológicas</h1></div><span class="brand-mobile">SATMA</span><button id="table-toggle" aria-controls="ranking" aria-expanded="false">Tabla</button><button id="panel-toggle" aria-controls="panel" aria-expanded="true">Ocultar opciones</button></header><div class="workspace"><aside id="panel"><h2>Observaciones</h2><label>Variable en el mapa<select id="period"><option value="evento">Episodio (Event) · mm</option><option value="tasa">Lluvia del momento · mm/h</option><option value="precip1h">Última hora · mm</option><option value="precip3h">Últimas 3 horas · mm</option><option value="precip6h">Últimas 6 horas · mm</option><option value="movil12h">Últimas 12 horas · mm</option><option value="dataI24h">Lluvias en 24 h (Excel / Tempest) · mm</option><option value="total">Desde las 08:00 RD · mm</option><option value="temperatura">Temperatura · °C</option><option value="minima">Temperaturas mínimas · °C</option><option value="viento">Dirección y fuerza del viento · km/h</option><option value="presion">Presión · mb</option></select></label><label class="check" style="margin-top:12px"><input type="checkbox" id="field-toggle" checked> Color interpolado</label><small id="field-note">Estimación entre estaciones cercanas</small><h2>División territorial</h2><label class="check"><input type="checkbox" id="provinces" checked> Provincias</label><label class="check"><input type="checkbox" id="municipios" checked> Municipios</label><h2>Estaciones</h2><label class="check circle-choice"><input type="checkbox" id="station-circles"> Mostrar círculos de estaciones</label><label>Localizar estación<select id="stations"><option value="">Las 141 estaciones de RD</option></select></label><button id="home">Vista general</button></aside><div id="map" aria-label="Mapa topográfico de estaciones meteorológicas"><div id="product-caption"><span id="product-updated">Última actualización: esperando datos…</span><strong id="product-name"></strong><span id="product-credit">Por Claudio Martinez</span></div><section id="ranking" aria-labelledby="ranking-title"><h2 id="ranking-title"></h2><div><table aria-labelledby="ranking-title"><thead><tr><th scope="col">Estación</th><th scope="col">Ubicación</th><th scope="col" id="ranking-unit">Valor</th></tr></thead><tbody id="ranking-body"></tbody></table></div></section></div></div><footer id="status" role="status">Cargando lecturas…</footer></main>
 <script>/* @preserve
  * Leaflet 1.9.4, a JS library for interactive maps. https://leafletjs.com
@@ -858,6 +864,67 @@ const legend=L.control({position:'bottomleft'});legend.onAdd=()=>{
  line.innerHTML='<i class="dot" style="background:'+color+(label==='S/D'?';border-style:dashed':'')+'"></i>'+(label==='S/D'?'S/D · Sin datos':label);box.lastChild.appendChild(line);}
  L.DomEvent.disableClickPropagation(box);return box;
 };legend.addTo(map);
+(function installGPS(){
+ const control=L.control({position:'topleft'});
+ const box=L.DomUtil.create('div','gps-box');
+ const btn=L.DomUtil.create('button','gps-button',box);
+ btn.type='button';
+ btn.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M12 0v5m0 14v5M0 12h5m14 0h5"/></svg><span>Mi ubicación</span>';
+ const label=btn.lastElementChild;
+ const note=L.DomUtil.create('div','gps-note',box);
+ note.setAttribute('role','status');
+ btn.setAttribute('aria-pressed','false');
+ L.DomEvent.disableClickPropagation(box);
+ L.DomEvent.disableScrollPropagation(box);
+ control.onAdd=()=>box;control.addTo(map);
+ const layer=L.layerGroup();
+ const pane=map.createPane('ubicacionPersonal');pane.style.zIndex='620';pane.style.pointerEvents='none';
+ const style={pane:'ubicacionPersonal',interactive:false,color:'#1365dc',fillColor:'#1479ff',weight:1.5,fillOpacity:.14};
+ let watch=null,version=0,timer,hide,point,area;
+ function clear(){
+   clearTimeout(timer);layer.clearLayers();point=area=null;
+ }
+ function stop(msg=''){
+   version++;
+   if(watch!==null)navigator.geolocation.clearWatch(watch);
+   watch=null;clear();layer.remove();clearTimeout(hide);
+   btn.setAttribute('aria-pressed','false');label.textContent='Mi ubicación';
+   note.textContent=msg;
+   if(msg)hide=setTimeout(()=>note.textContent='',9000);
+ }
+ btn.onclick=()=>{
+   if(watch!==null){stop();return;}
+   if(!window.isSecureContext||!navigator.geolocation){stop('GPS no disponible. Abre el visor con HTTPS.');return;}
+   const id=++version;clearTimeout(hide);
+   note.textContent='Buscando ubicación…';label.textContent='Detener GPS';
+   btn.setAttribute('aria-pressed','true');layer.addTo(map);
+   try{
+    watch=navigator.geolocation.watchPosition(pos=>{
+     if(version!==id)return;
+     const {latitude,longitude,accuracy}=pos.coords;
+     const ll=[latitude,longitude];
+     if(!point){
+       area=L.circle(ll,{...style,radius:accuracy}).addTo(layer);
+       point=L.circleMarker(ll,{...style,radius:8,color:'#fff',weight:3,fillOpacity:1}).addTo(layer);
+       map.setView(ll,Math.max(map.getZoom(),accuracy<2000?10:8),{animate:false});
+     }else{
+       point.setLatLng(ll);area.setLatLng(ll).setRadius(accuracy);
+       map.panTo(ll,{animate:false});
+     }
+     note.textContent='Precisión ±'+Math.ceil(accuracy)+' m';
+     clearTimeout(timer);timer=setTimeout(()=>{clear();note.textContent='Esperando nueva señal…';},90000);
+    },err=>{
+     if(version!==id)return;
+     if(err.code===1){stop('Permite la ubicación en los ajustes del sitio.');return;}
+     clear();note.textContent='Sin señal. Activa la ubicación del dispositivo.';
+    },{enableHighAccuracy:true,maximumAge:0,timeout:30000});
+   }catch(e){stop('No se pudo iniciar la ubicación.');}
+ };
+ window.addEventListener('pagehide',()=>stop());
+ document.querySelector('#home').addEventListener('click',()=>stop());
+ sel.addEventListener('change',()=>stop());
+})();
+
 for(const row of [...catalog].sort((a,b)=>a[1].localeCompare(b[1],'es'))){sel.add(new Option(row[1]+(row[0].startsWith('WL-')&&!row[1].toLowerCase().endsWith('-indomet')?' · INDOMET':''),row[0]));}
 const stationId=slug=>/^(TF-|APRS-|WU-|WL-)/.test(slug)?slug:'AW-'+slug;
 const gpsIndometFijo=new Set(["WL-1195f464af8548b3895bfc6d939859ce","WL-d8a23be0fffd47c2a7fd25fb06481594","WL-e824c37ab04d422597cd2d8d0f54042e", "WL-aa1ca5d764354fcc9c48ef3465eb8b9a", "WL-0ec045f15a754c1187260da9ac522b62", "WL-e57ca7ed9b0441bb8433a47393032bb9", "WL-929f10116ecd46ca8dd0de6a5b09ac7d", "WL-8b63b632df9842c9a32447b9ec0ea60f", "WL-47bf73380154460eadda0524dc4959bb", "WL-3f683cc1aa03419098ba91611b320af8"]);
